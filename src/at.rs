@@ -1,9 +1,80 @@
+use core::num::ParseIntError;
+use core::str::from_utf8;
 use embedded_io_async::{BufRead};
-use heapless::Vec;
+use heapless::{String, Vec};
+use constcat::concat_slices;
 
 const CRLF: &[u8] = b"\r\n";
 const CR:u8 = b'\r';
 const LF:u8 = b'\n';
+
+//串口握手与基础配置
+const CHECK_MODEM:&[u8] =concat_slices!([u8]:b"AT",CRLF);
+const CLOSE_ECHO:&[u8]  = concat_slices!([u8]:b"ECH0",CRLF);
+const ERROR_NUM:&[u8]  = concat_slices!([u8]:b"AT+ERROR=1",CRLF);
+
+//模组与 SIM 卡信息
+const SIM_STATUS:&[u8] = concat_slices!([u8]:b"AT+CPIN",CRLF);
+const SIM_NUM:&[u8]=concat_slices!([u8]:b"AT+ICCID",CRLF);
+const IMEI:&[u8]=concat_slices!([u8]:b"AT+CGSN",CRLF);
+const MANUFACTURER:&[u8] = concat_slices!([u8]:b"AT+CGMI",CRLF);
+const MODEL:&[u8] = concat_slices!([u8]:b"AT+CGMM",CRLF);
+const FW_VERSION:&[u8] = concat_slices!([u8]:b"AT+CGMR",CRLF);
+
+//信号与 4G 驻网状态
+/// Signal quality
+const SIGNAL_QUALITY:&[u8]=concat_slices!([u8]:b"AT+CSQ",CRLF);
+///Network registration status
+const NET_STATUS:&[u8]=concat_slices!([u8]:b"AT+CEREG?",CRLF);
+/// check network adhere
+const NET_ADHERE:&[u8]=concat_slices!([u8]:b"AT+CGATT?",CRLF);
+const IP:&[u8] = concat_slices!([u8]:b"AT+CGPADDR",CRLF);
+
+
+pub struct Modem{
+	sim:String<20>,
+	imei:String<15>,
+}
+
+impl Modem {
+	#[inline(always)]
+	pub const fn new()->Self{
+		Self{
+			sim:String::new(),
+			imei:String::new(),
+		}
+	}
+
+	pub fn query<const N:usize>(&mut self,at:AtLineParse<N>){
+
+	}
+}
+
+#[derive(Debug,Copy, Clone,Eq, PartialEq)]
+pub enum ResponseLine{
+	Empty,
+	Ok,
+	Error(Option<u8>)
+}
+
+pub fn parse_str(bytes:&[u8])->Option<&str>{
+	from_utf8(bytes).ok().map(str::trim)
+}
+
+pub fn parse_line(line:&[u8])->ResponseLine{
+	if line.is_empty() { return ResponseLine::Empty }
+	if line == b"OK" { return ResponseLine::Ok }
+	if let Some(v) = line.strip_prefix(b"+CME ERROR:") {
+		if let Some(v) = parse_str(v) {
+			return match v.parse::<u8>() {
+				Ok(err_num) => { ResponseLine::Error(Some(err_num)) }
+				Err(_) => { ResponseLine::Error(None) }
+			}
+		}
+	}
+	
+	unimplemented!()
+}
 
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 pub enum Error<E>{
@@ -46,7 +117,7 @@ impl <const N:usize>AtLineParse<N> {
 	}
 
 	/// usize 返回代表feed喂养进度
-	#[optimize(speed)]
+	// #[optimize(speed)]
 	 fn feed(&mut self,bytes:&[u8])->(Status,usize){
 		for (index,&byte) in bytes.iter().enumerate() {
 			if self.overflow {
@@ -57,8 +128,8 @@ impl <const N:usize>AtLineParse<N> {
 				continue;
 			}
 			match byte {
-				CR => continue,
-				LF => {
+				CR  => continue,
+				LF  => {
 					return (Status::Complete,index+1);
 				}
 				_ => {
@@ -73,8 +144,8 @@ impl <const N:usize>AtLineParse<N> {
 		(Status::Collecting,bytes.len())
 	}
 
-	///开启速度优化
-	#[optimize(speed)]
+	// ///开启速度优化
+	// #[optimize(speed)]
 	pub async fn parse<R:BufRead>(&mut self, rx:&mut R) ->Result<&[u8],Error<R::Error>>{
 		//清理缓冲区杂数据
 		self.clear();
